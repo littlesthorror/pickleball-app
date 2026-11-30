@@ -523,6 +523,7 @@ export default function App() {
                     <Dashboard
                       playerId={player.id}
                       isOwnProfile
+                      hidePrivateEvents={!effectiveIsAdmin}
                       onViewEvents={(eventId) => {
                         setPendingEventId(eventId ?? null);
                         changeTab("events");

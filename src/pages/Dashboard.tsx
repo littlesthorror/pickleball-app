@@ -146,7 +146,10 @@ export default function Dashboard({
   isOwnProfile = false,
   viewerId,
   onViewEvents,
+  hidePrivateEvents = false,
 }: {
+  // True while an admin is previewing the app "as a player".
+  hidePrivateEvents?: boolean;
   playerId: string;
   // The full opponent-by-opponent head-to-head breakdown and the "share my
   // card" action are only shown on your own dashboard — not when viewing a
@@ -418,10 +421,10 @@ export default function Dashboard({
   useEffect(() => {
     if (!isOwnProfile) return;
     const todayStr = new Date().toISOString().slice(0, 10);
-    supabase
-      .from("events")
-      .select("*")
-      .gte("event_date", todayStr)
+    let nextEventQuery = supabase.from("events").select("*").gte("event_date", todayStr);
+    // "View as player" preview hides private events from the Home card too.
+    if (hidePrivateEvents) nextEventQuery = nextEventQuery.eq("is_private", false);
+    nextEventQuery
       .order("event_date", { ascending: true })
       // Tiebreak by time-of-day when two events land on the same date
       // (2026-09-15, fixing a real case: Tickleball at 14:00 vs. Chinese
@@ -432,7 +435,7 @@ export default function Dashboard({
       .order("event_time", { ascending: true, nullsFirst: true })
       .limit(1)
       .then(({ data }) => setNextEvent(((data ?? [])[0] as EventRow) ?? null));
-  }, [isOwnProfile]);
+  }, [isOwnProfile, hidePrivateEvents]);
 
   useEffect(() => {
     if (!isOwnProfile) return;

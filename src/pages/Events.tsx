@@ -1163,14 +1163,16 @@ export default function Events({
       .order("event_time", { ascending: true, nullsFirst: true })
       .then(({ data, error }) => {
         if (error) setError(error.message);
-        else setEvents((data ?? []) as EventRow[]);
+        // "View as player" preview (isAdmin=false) hides private events too —
+        // the database still returns them to a real admin account.
+        else setEvents(((data ?? []) as EventRow[]).filter((e) => isAdmin || !e.is_private));
         setLoading(false);
         setVisibleUpcoming(PAGE_SIZE);
         setVisiblePast(PAGE_SIZE);
       });
   }
 
-  useEffect(load, []);
+  useEffect(load, [isAdmin]);
 
   useEffect(() => {
     if (!openEventId || loading) return;
