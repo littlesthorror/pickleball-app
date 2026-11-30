@@ -3,6 +3,7 @@ import type { ChangeEvent } from "react";
 import { supabase } from "../supabaseClient";
 import { useDraft } from "../lib/useDraft";
 import { linkify } from "../lib/linkify";
+import { renderRichBody } from "../lib/richBody";
 import { getEventForecast } from "../lib/weather";
 import type { EventForecast } from "../lib/weather";
 import { useBodyScrollLock } from "../lib/useBodyScrollLock";
@@ -623,9 +624,9 @@ function EventTicketModal({
           )}
 
           {event.description && (
-            <p className="rich-text" style={{ marginTop: 16, marginBottom: 0 }}>
-              {linkify(event.description)}
-            </p>
+            <div className="rich-text" style={{ marginTop: 16, marginBottom: 0 }}>
+              {renderRichBody(event.description)}
+            </div>
           )}
 
           {(event.attachments ?? []).length > 0 && (() => {
@@ -1069,6 +1070,40 @@ export default function Events({
       formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   }, [showForm]);
+
+  // Description formatting toolbar (2026-11-30, Ben's request) — same
+  // bold/italic/underline/list helpers as the News editor (Notices.tsx).
+  const descRef = useRef<HTMLTextAreaElement>(null);
+  function wrapDescSelection(marker: string) {
+    const el = descRef.current;
+    if (!el) return;
+    const value = draft.description;
+    const start = el.selectionStart ?? value.length;
+    const end = el.selectionEnd ?? value.length;
+    const selected = value.slice(start, end);
+    const next = value.slice(0, start) + marker + selected + marker + value.slice(end);
+    setDraft((d) => ({ ...d, description: next }));
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start + marker.length, start + marker.length + selected.length);
+    });
+  }
+  function insertDescList() {
+    const el = descRef.current;
+    if (!el) return;
+    const value = draft.description;
+    const start = el.selectionStart ?? value.length;
+    const end = el.selectionEnd ?? value.length;
+    const template = "- Item 1\n- Item 2\n- Item 3";
+    const prefix = start > 0 && value[start - 1] !== "\n" ? "\n" : "";
+    const next = value.slice(0, start) + prefix + template + value.slice(end);
+    setDraft((d) => ({ ...d, description: next }));
+    requestAnimationFrame(() => {
+      el.focus();
+      const s = start + prefix.length;
+      el.setSelectionRange(s, s + template.length);
+    });
+  }
 
   const [posterFile, setPosterFile] = useState<File | null>(null);
   const [existingPosterPath, setExistingPosterPath] = useState<string | null>(null);
@@ -1601,7 +1636,42 @@ export default function Events({
           </p>
 
           <label>Description (optional)</label>
+          <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+            <button
+              type="button"
+              onClick={() => wrapDescSelection("**")}
+              title="Bold"
+              style={{ width: "auto", marginTop: 0, padding: "4px 12px", fontWeight: 700 }}
+            >
+              B
+            </button>
+            <button
+              type="button"
+              onClick={() => wrapDescSelection("*")}
+              title="Italic"
+              style={{ width: "auto", marginTop: 0, padding: "4px 12px", fontStyle: "italic" }}
+            >
+              i
+            </button>
+            <button
+              type="button"
+              onClick={() => wrapDescSelection("__")}
+              title="Underline"
+              style={{ width: "auto", marginTop: 0, padding: "4px 12px", textDecoration: "underline" }}
+            >
+              U
+            </button>
+            <button
+              type="button"
+              onClick={insertDescList}
+              title="Insert bulleted list"
+              style={{ width: "auto", marginTop: 0, padding: "4px 12px" }}
+            >
+              List
+            </button>
+          </div>
           <textarea
+            ref={descRef}
             value={draft.description}
             onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
             rows={6}
