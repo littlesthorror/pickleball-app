@@ -82,15 +82,23 @@ export default function App() {
   // was explicitly left for later; replaceState never adds a history
   // entry, so it only survives a refresh and doesn't change what the
   // browser's own Back button does).
+  // A shared News story link is "#notices/<id>" (2026-11-30) — the tab is the
+  // part before the slash, the id is held until the Notices page has scrolled
+  // to that story.
+  const [pendingNoticeId, setPendingNoticeId] = useState<string | null>(() => {
+    const m = window.location.hash.match(/^#notices\/([^/?#]+)/);
+    return m ? decodeURIComponent(m[1]) : null;
+  });
   const [tab, setTab] = useState<Tab>(() => {
-    const hash = window.location.hash.replace("#", "");
+    const hash = window.location.hash.replace("#", "").split("/")[0];
     if (hash === "matchmaking" && !MATCHMAKING_ENABLED) return "dashboard";
     return (TABS as readonly string[]).includes(hash) ? (hash as Tab) : "dashboard";
   });
 
   useEffect(() => {
-    window.history.replaceState(null, "", `#${tab}`);
-  }, [tab]);
+    const suffix = tab === "notices" && pendingNoticeId ? `/${encodeURIComponent(pendingNoticeId)}` : "";
+    window.history.replaceState(null, "", `#${tab}${suffix}`);
+  }, [tab, pendingNoticeId]);
   // Event to open straight into its details popup when jumping to the Events
   // tab from the Home "Next club event" card (2026-11-26).
   const [pendingEventId, setPendingEventId] = useState<string | null>(null);
@@ -540,7 +548,12 @@ export default function App() {
                       onOpenEventHandled={() => setPendingEventId(null)}
                     />
                   )}
-                  {tab === "notices" && <Notices isAdmin={effectiveIsAdmin} playerId={player.id} />}
+                  {tab === "notices" && <Notices
+                      isAdmin={effectiveIsAdmin}
+                      playerId={player.id}
+                      focusNoticeId={pendingNoticeId}
+                      onFocusHandled={() => setPendingNoticeId(null)}
+                    />}
                   {tab === "faq" && <FAQ isAdmin={effectiveIsAdmin} />}
                   {tab === "competitions" && (showCompetitionsTab || effectiveIsAdmin) && (
                     <Competitions isAdmin={effectiveIsAdmin} currentUserId={player.id} />

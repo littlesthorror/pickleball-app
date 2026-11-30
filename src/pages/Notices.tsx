@@ -208,7 +208,18 @@ function NoticePoll({
   );
 }
 
-export default function Notices({ isAdmin, playerId }: { isAdmin: boolean; playerId: string }) {
+export default function Notices({
+  isAdmin,
+  playerId,
+  focusNoticeId,
+  onFocusHandled,
+}: {
+  isAdmin: boolean;
+  playerId: string;
+  // Set when the page was opened from a shared "#notices/<id>" link.
+  focusNoticeId?: string | null;
+  onFocusHandled?: () => void;
+}) {
   const confirm = useConfirm();
   const toast = useToast();
   const [notices, setNotices] = useState<NoticeRow[]>([]);
@@ -810,7 +821,8 @@ export default function Notices({ isAdmin, playerId }: { isAdmin: boolean; playe
       .replace(/\s*\n\s*/g, " ")
       .trim();
     const excerpt = plainExcerpt.length > 140 ? `${plainExcerpt.slice(0, 140).trimEnd()}…` : plainExcerpt;
-    const url = `${window.location.origin}${window.location.pathname}#notices`;
+    // Deep link straight to this story: "#notices/<id>" (see App.tsx).
+    const url = `${window.location.origin}${window.location.pathname}#notices/${notice.id}`;
     const text = [notice.title, excerpt, "— via Sideline (Huntingdon Pickleball)"].filter(Boolean).join("\n\n");
 
     const nav = navigator as Navigator & { share?: (data: ShareData) => Promise<void> };
@@ -833,6 +845,35 @@ export default function Notices({ isAdmin, playerId }: { isAdmin: boolean; playe
       toast.error("Couldn't share or copy — your browser may not support either.");
     }
   }
+
+  // Shared-link deep link (2026-11-30): once the list has loaded, make sure the
+  // linked story is within the visible page, scroll to it and flash it.
+  useEffect(() => {
+    if (!focusNoticeId || loading) return;
+    const idx = notices.findIndex((n) => n.id === focusNoticeId);
+    if (idx === -1) {
+      onFocusHandled?.();
+      return;
+    }
+    if (idx >= visibleCount) {
+      setVisibleCount(idx + 1);
+      return; // re-runs once the card has rendered
+    }
+    const t = window.setTimeout(() => {
+      const el = document.getElementById(`notice-${focusNoticeId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+        el.style.transition = "box-shadow 0.4s";
+        el.style.boxShadow = "0 0 0 3px var(--sky-600)";
+        window.setTimeout(() => {
+          el.style.boxShadow = "";
+        }, 2500);
+      }
+      onFocusHandled?.();
+    }, 100);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusNoticeId, loading, notices, visibleCount]);
 
   if (loading) return <PageLoading label="Loading news…" />;
   if (error) return <p className="error">{error}</p>;
@@ -1215,7 +1256,7 @@ export default function Notices({ isAdmin, playerId }: { isAdmin: boolean; playe
           const fileAtts = atts.filter((a) => !isImageFile(a.name) || thumbFailed.has(a.path));
           const youtubeIds = n.body ? extractYouTubeIds(n.body) : [];
           return (
-            <div key={n.id} className={`card notice-card${n.pinned ? " notice-card-pinned" : ""}`}>
+            <div key={n.id} id={`notice-${n.id}`} className={`card notice-card${n.pinned ? " notice-card-pinned" : ""}`}>
               {n.cover_video_id ? (
                 <div
                   role="button"
