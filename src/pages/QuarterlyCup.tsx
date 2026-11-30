@@ -23,6 +23,21 @@ import type { PodiumStats } from "../lib/podiumImage";
 // explicitly) — the "keep players to only what they need to play" ask is a
 // UI default (participants see their own unplayed fixtures first), not an
 // RLS restriction.
+// 1 Jan 2027 rating rules (see supabase/functions/*/replay.ts): Cup games earn
+// gains x1.5 and finishing 1st/2nd/3rd earns +15/+10/+5. Cup games are linked
+// after their rating is calculated, and placings only exist once the Cup is
+// completed, so an admin action asks the server to replay the ratings. Skipped
+// before the rules start (the replay would give the same result).
+const NEW_RATING_RULES_START = Date.parse("2027-01-01T00:00:00Z");
+async function refreshRatingsForCup() {
+  if (Date.now() < NEW_RATING_RULES_START) return;
+  try {
+    await supabase.functions.invoke("recompute-ratings", { body: {} });
+  } catch {
+    // Non-admins get a 403 — the next admin edit/recompute will pick it up.
+  }
+}
+
 export default function QuarterlyCup({ isAdmin, currentUserId }: { isAdmin: boolean; currentUserId: string }) {
   const confirm = useConfirm();
   const toast = useToast();
@@ -387,6 +402,18 @@ function CupDetail({
       toast.error(`Couldn't complete: ${error.message}`);
       return;
     }
+    // Record the top three for the 1 Jan 2027 rating bonus (+15/+10/+5) —
+    // see quarterly_cup_results (migration 0084) and replay.ts.
+    await supabase.from("quarterly_cup_results").delete().eq("cup_id", cup.id);
+    // A Cup completed before 1 Jan 2027 still earns the bonus, dated 1 Jan
+    // (Ben's request, 2026-11-30) — plain points, no multiplier.
+    const bonusAt = Date.now() < NEW_RATING_RULES_START ? new Date(NEW_RATING_RULES_START).toISOString() : null;
+    const podium = standings
+      .slice(0, 3)
+      .map((s, i) => ({ cup_id: cup.id, team_id: s.teamId, placement: i + 1, bonus_at: bonusAt }));
+    const { error: podiumError } = await supabase.from("quarterly_cup_results").insert(podium);
+    if (podiumError) toast.error(`Cup completed, but placings couldn't be saved: ${podiumError.message}`);
+    await refreshRatingsForCup();
     onCupChanged();
   }
 
@@ -400,6 +427,9 @@ function CupDetail({
       toast.error(`Couldn't reopen: ${error.message}`);
       return;
     }
+    // Take the placement bonus back until the Cup is completed again.
+    await supabase.from("quarterly_cup_results").delete().eq("cup_id", cup.id);
+    await refreshRatingsForCup();
     onCupChanged();
   }
 
@@ -1138,6 +1168,9 @@ function FixtureRow({
       setError(linkError.message);
       return;
     }
+    // Cup games are linked after the rating is calculated; from 1 Jan 2027
+    // they earn gains x1.5, so ask the server to replay the ratings.
+    await refreshRatingsForCup();
     onChanged();
   }
 

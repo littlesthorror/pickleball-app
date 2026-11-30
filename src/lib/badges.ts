@@ -21,6 +21,16 @@ export interface CompetitionPlacement {
   achievedAt: string;
 }
 
+// One row per Quarterly Cup this player was entered in (on a team). placement
+// is 1/2/3 once the Cup has been completed and they finished on the podium,
+// otherwise null (took part). Added 2026-11-30 at Ben's request: podium badges
+// plus a "took part" badge.
+export interface QuarterlyCupEntry {
+  cupName: string;
+  placement: 1 | 2 | 3 | null;
+  achievedAt: string;
+}
+
 // One row per completed Season this player finished Top 10 in — derived
 // client-side from Dashboard.tsx's existing seasonEntries (already fetched
 // live via get_season_standings for the Seasons feature), filtered to
@@ -58,7 +68,8 @@ export function computeBadges(
   dateJoined: string,
   monthlyFinishes: MonthlyFinish[] = [],
   competitionPlacements: CompetitionPlacement[] = [],
-  seasonTop10Finishes: SeasonTop10Finish[] = []
+  seasonTop10Finishes: SeasonTop10Finish[] = [],
+  quarterlyCupEntries: QuarterlyCupEntry[] = []
 ): Badge[] {
   const badges: Badge[] = [];
 
@@ -528,6 +539,39 @@ export function computeBadges(
       description: `Runner-up in ${latest.competitionName}${runnerUps.length > 1 ? ` — ${runnerUps.length} times so far` : ""}.`,
       achievedAt: latest.achievedAt,
     });
+  }
+
+  // Quarterly Cup badges (2026-11-30, Ben's request): one "took part" badge
+  // for anyone entered in a Cup, plus Champion / Runner-up / Third place for
+  // podium finishes. Aggregate + most-recent, like the competition badges.
+  if (quarterlyCupEntries.length > 0) {
+    const byRecent = [...quarterlyCupEntries].sort((a, b) => (a.achievedAt < b.achievedAt ? 1 : -1));
+    const latestEntry = byRecent[0];
+    badges.push({
+      id: "quarterly-cup-player",
+      emoji: "🏓",
+      label: "Quarterly Cup player",
+      description: `Took part in ${latestEntry.cupName}${
+        quarterlyCupEntries.length > 1 ? ` — ${quarterlyCupEntries.length} Cups so far` : ""
+      }.`,
+      achievedAt: latestEntry.achievedAt,
+    });
+    const podium: { place: 1 | 2 | 3; id: string; emoji: string; label: string; verb: string }[] = [
+      { place: 1, id: "quarterly-cup-champion", emoji: "🏆", label: "Quarterly Cup champion", verb: "Won" },
+      { place: 2, id: "quarterly-cup-runner-up", emoji: "🥈", label: "Quarterly Cup runner-up", verb: "Runner-up in" },
+      { place: 3, id: "quarterly-cup-third", emoji: "🥉", label: "Quarterly Cup third place", verb: "Finished third in" },
+    ];
+    for (const p of podium) {
+      const finishes = byRecent.filter((e) => e.placement === p.place);
+      if (finishes.length === 0) continue;
+      badges.push({
+        id: p.id,
+        emoji: p.emoji,
+        label: p.label,
+        description: `${p.verb} ${finishes[0].cupName}${finishes.length > 1 ? ` — ${finishes.length} times so far` : ""}.`,
+        achievedAt: finishes[0].achievedAt,
+      });
+    }
   }
 
   // "Spring/Summer/Autumn/Winter Top 10" — one badge per season TYPE, not

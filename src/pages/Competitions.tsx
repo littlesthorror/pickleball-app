@@ -21,6 +21,22 @@ import type {
   ScoringSystem,
 } from "../types";
 
+// 1 Jan 2027 rating rules (see supabase/functions/*/replay.ts): competition
+// games earn gains x1.5 and finishing 1st/2nd/3rd earns a placement bonus.
+// Competition games are linked to their fixture AFTER the rating has been
+// calculated, and the bonus is only known once the competition is completed,
+// so an admin action here asks the server to replay the ratings. Skipped
+// before the rules start (the replay would give the same result).
+const NEW_RATING_RULES_START = Date.parse("2027-01-01T00:00:00Z");
+async function refreshRatingsForCompetition() {
+  if (Date.now() < NEW_RATING_RULES_START) return;
+  try {
+    await supabase.functions.invoke("recompute-ratings", { body: {} });
+  } catch {
+    // Non-admins get a 403 here — the next admin edit/recompute will pick it up.
+  }
+}
+
 const KNOCKOUT_ROUNDS: { value: KnockoutRound; label: string }[] = [
   { value: "quarterfinal", label: "Quarterfinal" },
   { value: "semifinal", label: "Semifinal" },
@@ -2489,6 +2505,7 @@ function FixtureRow({
       .update({ match_id: recentMatch?.id ?? null, winner_team_id: winnerTeamId })
       .eq("id", match.id);
 
+    if (!linkError) await refreshRatingsForCompetition();
     setSubmitting(false);
     if (linkError) {
       setError(linkError.message);
@@ -2766,6 +2783,7 @@ function KnockoutSection({
       .from("competitions")
       .update({ status: "completed" })
       .eq("id", competition.id);
+    if (!statusError) await refreshRatingsForCompetition();
     setCompleting(false);
     if (statusError) {
       setCompleteError(statusError.message);
@@ -3189,6 +3207,8 @@ function CompletedSection({
     setReopening(true);
     await supabase.from("competition_results").delete().eq("competition_id", competition.id);
     const { error } = await supabase.from("competitions").update({ status: "knockout" }).eq("id", competition.id);
+    // Placements were cleared above, so take the placement bonus back too.
+    if (!error) await refreshRatingsForCompetition();
     setReopening(false);
     if (!error) onChanged();
   }

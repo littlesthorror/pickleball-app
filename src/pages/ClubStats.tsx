@@ -15,7 +15,7 @@ import Avatar from "../components/Avatar";
 import type { LegacyBadgeRow, PlayerMatchHistoryRow, PlayerStatus } from "../types";
 import PageLoading from "../components/PageLoading";
 import { computeBadges, computeCompletionistBadge, dedupeBadges } from "../lib/badges";
-import type { CompetitionPlacement, MonthlyFinish, SeasonTop10Finish } from "../lib/badges";
+import type { CompetitionPlacement, MonthlyFinish, SeasonTop10Finish, QuarterlyCupEntry } from "../lib/badges";
 import { getTrackedSeasons, getCurrentSeason } from "../lib/seasons";
 import { fetchAllRows } from "../lib/fetchAllRows";
 
@@ -139,6 +139,7 @@ export default function ClubStats() {
   const [competitionPlacementsAll, setCompetitionPlacementsAll] = useState<
     { playerId: string; placement: 1 | 2; competitionName: string; achievedAt: string }[]
   >([]);
+  const [cupEntriesAll, setCupEntriesAll] = useState<(QuarterlyCupEntry & { playerId: string })[]>([]);
   const [seasonTop10All, setSeasonTop10All] = useState<
     { playerId: string; seasonName: SeasonTop10Finish["seasonName"]; label: string; achievedAt: string }[]
   >([]);
@@ -231,6 +232,49 @@ export default function ClubStats() {
               }
             }
             setCompetitionPlacementsAll(placements);
+          });
+      });
+
+    // Quarterly Cup entries + podiums, club-wide (for the Cup badges).
+    supabase
+      .from("quarterly_cup_teams")
+      .select("id, player1_id, player2_id, created_at, quarterly_cups(name)")
+      .then(({ data: teams, error: teamsError }) => {
+        if (teamsError || !teams || teams.length === 0) return;
+        supabase
+          .from("quarterly_cup_matches")
+          .select("team_a_id, team_b_id")
+          .not("match_id", "is", null)
+          .range(0, 999)
+          .then(({ data: playedRows }) => {
+          const playedTeamIds = new Set<string>();
+          for (const m of playedRows ?? []) {
+            playedTeamIds.add(m.team_a_id as string);
+            playedTeamIds.add(m.team_b_id as string);
+          }
+          supabase
+          .from("quarterly_cup_results")
+          .select("team_id, placement")
+          .in("placement", [1, 2, 3])
+          .then(({ data: results }) => {
+            const placementByTeam = new Map<string, 1 | 2 | 3>();
+            for (const r of results ?? []) placementByTeam.set(r.team_id as string, r.placement as 1 | 2 | 3);
+            const entries: (QuarterlyCupEntry & { playerId: string })[] = [];
+            for (const t of teams) {
+              if (!t.quarterly_cups || !playedTeamIds.has(t.id as string)) continue;
+              const cupName = (t.quarterly_cups as unknown as { name: string }).name;
+              for (const playerId of [t.player1_id as string, t.player2_id as string]) {
+                if (!playerId) continue;
+                entries.push({
+                  playerId,
+                  cupName,
+                  placement: placementByTeam.get(t.id as string) ?? null,
+                  achievedAt: t.created_at as string,
+                });
+              }
+            }
+            setCupEntriesAll(entries);
+          });
           });
       });
 
@@ -507,6 +551,13 @@ export default function ClubStats() {
       placementsByPlayer.set(p.playerId, list);
     }
 
+    const cupsByPlayer = new Map<string, QuarterlyCupEntry[]>();
+    for (const e of cupEntriesAll) {
+      const list = cupsByPlayer.get(e.playerId) ?? [];
+      list.push({ cupName: e.cupName, placement: e.placement, achievedAt: e.achievedAt });
+      cupsByPlayer.set(e.playerId, list);
+    }
+
     const seasonTop10ByPlayer = new Map<string, SeasonTop10Finish[]>();
     for (const s of seasonTop10All) {
       const list = seasonTop10ByPlayer.get(s.playerId) ?? [];
@@ -522,7 +573,8 @@ export default function ClubStats() {
           p.date_joined,
           monthlyByPlayer.get(p.id) ?? [],
           placementsByPlayer.get(p.id) ?? [],
-          seasonTop10ByPlayer.get(p.id) ?? []
+          seasonTop10ByPlayer.get(p.id) ?? [],
+          cupsByPlayer.get(p.id) ?? []
         );
         const legacy = (legacyByPlayer.get(p.id) ?? []).map((b) => ({
           id: `legacy-${b.id}`,
@@ -539,7 +591,7 @@ export default function ClubStats() {
       .filter((p) => p.count > 0)
       .sort((a, b) => b.count - a.count)
       .slice(0, 3);
-  }, [players, history, monthlySnapshots, legacyBadgesAll, competitionPlacementsAll, seasonTop10All]);
+  }, [players, history, monthlySnapshots, legacyBadgesAll, competitionPlacementsAll, cupEntriesAll, seasonTop10All]);
 
   // Whoever's currently rated highest, right now — recomputed every render
   // from live ratings rather than stored anywhere, so the chart below

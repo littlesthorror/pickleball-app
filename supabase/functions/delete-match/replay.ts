@@ -50,6 +50,23 @@ interface WorkingPlayer extends Glicko2Player {
 // (2026-10-13 00:00 UTC, Ben's request) instead of one team-averaged swing.
 const PER_PLAYER_UPDATE_FROM = Date.parse("2026-10-13T00:00:00Z");
 
+// ── 1 Jan 2027 rules (Ben's request, agreed 2026-11-30) ─────────────────────
+// Applies to matches created at/after NEW_RULES_FROM (and competition results
+// recorded then), so no earlier rating moves. Must stay identical to
+// confirm-match/index.ts.
+//   1. A WINNER can never lose rating points (a win where they did worse than
+//      predicted leaves them level; gains still come from the normal maths, so
+//      doing better than predicted is rewarded more).
+//   2. Games that belong to a competition (competition_matches.match_id): any
+//      rating GAIN is multiplied by 1.5. Losses are not magnified.
+//   3. When a competition is completed (competition_results rows), every player
+//      on the 1st/2nd/3rd-placed teams gets +15/+10/+5 rating points, on top of
+//      the multiplier. RD/volatility are untouched.
+// The existing 25-point cap for provisional players still applies afterwards.
+const NEW_RULES_FROM = Date.parse("2027-01-01T00:00:00Z");
+const TOURNAMENT_GAIN_MULTIPLIER = 1.5;
+const PLACEMENT_BONUS: Record<number, number> = { 1: 15, 2: 10, 3: 5 };
+
 const DEFAULT_PLAYER: WorkingPlayer = { rating: 1500, rd: 350, volatility: 0.06, games_played: 0, base_games: 0 };
 const provisionalGames = (p: WorkingPlayer) => p.games_played - p.base_games;
 
@@ -67,7 +84,77 @@ type MatchRow = {
 type Event =
   | { type: "reset"; at: string; playerId: string }
   | { type: "ratingReset"; at: string; playerId: string }
+  | { type: "bonus"; at: string; playerId: string; points: number }
   | { type: "match"; at: string; match: MatchRow };
+
+// ids of matches played as part of a competition (paginated; see note below).
+async function fetchTournamentMatchIds(
+  // deno-lint-ignore no-explicit-any
+  supabase: any
+): Promise<{ ids: Set<string>; error: { message: string } | null }> {
+  const ids = new Set<string>();
+  const PAGE = 1000;
+  // Competitions AND Quarterly Cups both count as "tournament" games.
+  for (const table of ["competition_matches", "quarterly_cup_matches"]) {
+    for (let page = 0; page < 200; page++) {
+      const { data, error } = await supabase
+        .from(table)
+        .select("id, match_id")
+        .not("match_id", "is", null)
+        .order("id", { ascending: true })
+        .range(page * PAGE, page * PAGE + PAGE - 1);
+      if (error) return { ids, error };
+      if (!data || data.length === 0) break;
+      // deno-lint-ignore no-explicit-any
+      for (const r of data as any[]) ids.add(r.match_id);
+      if (data.length < PAGE) break;
+    }
+  }
+  return { ids, error: null };
+}
+
+// Placement-bonus events for competitions completed on/after NEW_RULES_FROM.
+async function fetchPlacementBonusEvents(
+  // deno-lint-ignore no-explicit-any
+  supabase: any
+): Promise<{ events: Event[]; error: { message: string } | null }> {
+  const events: Event[] = [];
+  // Knockout competitions and Quarterly Cups store their top three in
+  // parallel tables with parallel team tables.
+  const sources = [
+    { results: "competition_results", teams: "competition_teams" },
+    { results: "quarterly_cup_results", teams: "quarterly_cup_teams" },
+  ];
+  for (const src of sources) {
+    const { data: results, error } = await supabase
+      .from(src.results)
+      .select("team_id, placement, created_at")
+      .gte("created_at", new Date(NEW_RULES_FROM).toISOString())
+      .in("placement", [1, 2, 3]);
+    if (error) return { events: [], error };
+    if (!results || results.length === 0) continue;
+    // deno-lint-ignore no-explicit-any
+    const teamIds = [...new Set((results as any[]).map((r) => r.team_id))];
+    const { data: teams, error: teamsError } = await supabase
+      .from(src.teams)
+      .select("id, player1_id, player2_id")
+      .in("id", teamIds);
+    if (teamsError) return { events: [], error: teamsError };
+    // deno-lint-ignore no-explicit-any
+    const teamById = new Map((teams ?? []).map((t: any) => [t.id, t]));
+    // deno-lint-ignore no-explicit-any
+    for (const r of results as any[]) {
+      // deno-lint-ignore no-explicit-any
+      const t = teamById.get(r.team_id) as any;
+      const points = PLACEMENT_BONUS[r.placement];
+      if (!t || !points) continue;
+      for (const pid of [t.player1_id, t.player2_id]) {
+        if (pid) events.push({ type: "bonus", at: r.created_at, playerId: pid, points });
+      }
+    }
+  }
+  return { events, error: null };
+}
 
 // Reads EVERY confirmed match, page by page. A single select is silently capped
 // at 1000 rows by the API (2026-11-27 bug: the club passed 1000 confirmed
@@ -109,15 +196,21 @@ export async function recomputeAllRatings(
     { data: players, error: playersError },
     { data: ratingsRows, error: ratingsError },
     { data: matches, error: matchesError },
+    { ids: tournamentMatchIds, error: tournamentError },
+    { events: bonusEvents, error: bonusError },
   ] = await Promise.all([
     supabase.from("players").select("id"),
     supabase.from("player_ratings").select("player_id, reset_at, rating_reset_at"),
     fetchAllConfirmedMatches(supabase),
+    fetchTournamentMatchIds(supabase),
+    fetchPlacementBonusEvents(supabase),
   ]);
 
   if (playersError || !players) return { ok: false, error: playersError?.message ?? "couldn't load players" };
   if (ratingsError || !ratingsRows) return { ok: false, error: ratingsError?.message ?? "couldn't load ratings" };
   if (matchesError || !matches) return { ok: false, error: matchesError?.message ?? "couldn't load match history" };
+  if (tournamentError) return { ok: false, error: tournamentError.message };
+  if (bonusError) return { ok: false, error: bonusError.message };
 
   const events: Event[] = [
     // deno-lint-ignore no-explicit-any
@@ -125,6 +218,7 @@ export async function recomputeAllRatings(
     // deno-lint-ignore no-explicit-any
     ...ratingsRows.filter((r: any) => r.rating_reset_at).map((r: any) => ({ type: "ratingReset" as const, at: r.rating_reset_at, playerId: r.player_id })),
     ...(matches as MatchRow[]).map((m) => ({ type: "match" as const, at: m.created_at, match: m })),
+    ...bonusEvents,
   ];
   events.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
 
@@ -156,8 +250,16 @@ export async function recomputeAllRatings(
       working.set(event.playerId, { ...DEFAULT_PLAYER, games_played: cur.games_played, base_games: cur.games_played });
       continue;
     }
+    if (event.type === "bonus") {
+      // Competition placement bonus: rating points only (see NEW_RULES_FROM).
+      const cur = get(event.playerId);
+      working.set(event.playerId, { ...cur, rating: cur.rating + event.points });
+      continue;
+    }
 
     const m = event.match;
+    const newRules = new Date(m.created_at).getTime() >= NEW_RULES_FROM;
+    const isTournament = tournamentMatchIds.has(m.id);
     const rA1 = get(m.team_a_player_1_id);
     const rA2 = get(m.team_a_player_2_id);
     const rB1 = get(m.team_b_player_1_id);
@@ -213,6 +315,12 @@ export async function recomputeAllRatings(
       const teamDelta = team === teamA ? deltaA : deltaB;
       // Capped at the old team-averaged swing (see confirm-match).
       let capped = Math.sign(raw) === Math.sign(teamDelta) ? Math.sign(raw) * Math.min(Math.abs(raw), Math.abs(teamDelta)) : raw;
+      // 1 Jan 2027 rules: winners never lose points; competition gains x1.5.
+      if (newRules) {
+        const won = team === teamA ? m.team_a_score > m.team_b_score : m.team_b_score > m.team_a_score;
+        if (won && capped < 0) capped = 0;
+        if (isTournament && capped > 0) capped *= TOURNAMENT_GAIN_MULTIPLIER;
+      }
       // 2026-10-19 (Ben's request): a player with fewer than 12 games can't
       // GAIN more than 25 points from one game. Losses unaffected. Must stay
       // identical to confirm-match/index.ts.

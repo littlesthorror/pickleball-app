@@ -15,7 +15,7 @@ import ShareCard from "../components/ShareCard";
 import MatchPredictor from "../components/MatchPredictor";
 import SeasonWrappedCard from "../components/SeasonWrappedCard";
 import { computeBadges, computeCompletionistBadge, dedupeBadges, getFrameTier } from "../lib/badges";
-import type { MonthlyFinish, CompetitionPlacement, SeasonTop10Finish, FrameTier } from "../lib/badges";
+import type { MonthlyFinish, CompetitionPlacement, SeasonTop10Finish, FrameTier, QuarterlyCupEntry } from "../lib/badges";
 import { fireConfetti, fireBalloons } from "../lib/confetti";
 import { useToast } from "../components/Toast";
 import { computeSeasonWrappedStats } from "../lib/seasonWrapped";
@@ -176,6 +176,7 @@ export default function Dashboard({
   // Competition placements (1st/2nd) this player's team earned — feeds the
   // Competition winner/runner-up badges. Added 2026-08-27.
   const [competitionPlacements, setCompetitionPlacements] = useState<CompetitionPlacement[]>([]);
+  const [quarterlyCupEntries, setQuarterlyCupEntries] = useState<QuarterlyCupEntry[]>([]);
   // Admin-granted legacy badges (2026-08-28) — see legacy_badges migration.
   // Merged alongside the computed badges below, not part of computeBadges()
   // itself, since these are the one manually-entered exception rather than
@@ -306,6 +307,50 @@ export default function Dashboard({
                 }))
             );
           });
+      });
+
+    // Quarterly Cup badges — every Cup team this player is on, plus any
+    // podium result for those teams.
+    supabase
+      .from("quarterly_cup_teams")
+      .select("id, created_at, quarterly_cups(name)")
+      .or(`player1_id.eq.${playerId},player2_id.eq.${playerId}`)
+      .then(({ data: cupTeams, error: cupTeamsError }) => {
+        if (cancelled || cupTeamsError || !cupTeams) return;
+        const teamIds = cupTeams.map((t) => t.id as string);
+        const toEntries = (placementByTeam: Map<string, 1 | 2 | 3>, playedTeamIds: Set<string>) =>
+          cupTeams
+            .filter((t) => t.quarterly_cups && playedTeamIds.has(t.id as string))
+            .map((t) => ({
+              cupName: (t.quarterly_cups as unknown as { name: string }).name,
+              placement: placementByTeam.get(t.id as string) ?? null,
+              achievedAt: t.created_at as string,
+            }));
+        if (teamIds.length === 0) return;
+        // Only Cups where this player's team actually played a game count
+        // (entering without playing earns nothing).
+        Promise.all([
+          supabase
+            .from("quarterly_cup_results")
+            .select("team_id, placement")
+            .in("team_id", teamIds)
+            .in("placement", [1, 2, 3]),
+          supabase
+            .from("quarterly_cup_matches")
+            .select("team_a_id, team_b_id")
+            .not("match_id", "is", null)
+            .or(`team_a_id.in.(${teamIds.join(",")}),team_b_id.in.(${teamIds.join(",")})`),
+        ]).then(([{ data: results }, { data: played }]) => {
+          if (cancelled) return;
+          const map = new Map<string, 1 | 2 | 3>();
+          for (const r of results ?? []) map.set(r.team_id as string, r.placement as 1 | 2 | 3);
+          const playedTeamIds = new Set<string>();
+          for (const m of played ?? []) {
+            playedTeamIds.add(m.team_a_id as string);
+            playedTeamIds.add(m.team_b_id as string);
+          }
+          setQuarterlyCupEntries(toEntries(map, playedTeamIds));
+        });
       });
 
     return () => {
@@ -502,7 +547,8 @@ export default function Dashboard({
       player?.date_joined ?? "",
       monthlyFinishes,
       competitionPlacements,
-      seasonTop10Finishes
+      seasonTop10Finishes,
+      quarterlyCupEntries
     );
     // Admin-granted legacy badges (2026-08-28) merged in alongside the
     // computed set — see legacy_badges migration for why these exist.
@@ -534,7 +580,7 @@ export default function Dashboard({
       if (!b.achievedAt) return -1;
       return new Date(b.achievedAt).getTime() - new Date(a.achievedAt).getTime();
     });
-  }, [history, player, monthlyFinishes, competitionPlacements, seasonTop10Finishes, legacyBadges]);
+  }, [history, player, monthlyFinishes, competitionPlacements, seasonTop10Finishes, legacyBadges, quarterlyCupEntries]);
 
   // Cosmetic avatar frame — purely decorative, visible to anyone viewing
   // this profile (not a self-facing preference like hide_own_rating).

@@ -182,6 +182,23 @@ Deno.serve(async (req) => {
     // stay identical to replay.ts.
     const PROVISIONAL_GAMES = 12;
     const PROVISIONAL_MAX_GAIN = 25;
+
+    // 1 Jan 2027 rules (Ben's request, agreed 2026-11-30) — must stay
+    // identical to replay.ts: winners never lose rating points; gains in
+    // competition games are multiplied by 1.5 (losses are not magnified).
+    // Competition placement bonuses (+15/+10/+5) are applied by the replay
+    // when the competition is completed. Gated on match.created_at so
+    // nothing before 1 Jan 2027 changes.
+    const NEW_RULES_FROM = Date.parse("2027-01-01T00:00:00Z");
+    const TOURNAMENT_GAIN_MULTIPLIER = 1.5;
+    const newRules = new Date(match.created_at).getTime() >= NEW_RULES_FROM;
+    let isTournament = false;
+    if (newRules) {
+      for (const table of ["competition_matches", "quarterly_cup_matches"]) {
+        const { data: linkRows } = await supabase.from(table).select("id").eq("match_id", match_id).limit(1);
+        if (linkRows && linkRows.length > 0) isTournament = true;
+      }
+    }
     const individual = (
       p: { rd: number; volatility: number; games_played: number; rating_reset_games?: number | null },
       team: Glicko2Player,
@@ -193,6 +210,11 @@ Deno.serve(async (req) => {
       const res = updateRating({ rating: team.rating, rd: p.rd, volatility: p.volatility }, opp, actual, confidence);
       const raw = res.rating - team.rating;
       let capped = Math.sign(raw) === Math.sign(teamDelta) ? Math.sign(raw) * Math.min(Math.abs(raw), Math.abs(teamDelta)) : raw;
+      if (newRules) {
+        const won = team === teamA ? match.team_a_score > match.team_b_score : match.team_b_score > match.team_a_score;
+        if (won && capped < 0) capped = 0;
+        if (isTournament && capped > 0) capped *= TOURNAMENT_GAIN_MULTIPLIER;
+      }
       if (p.games_played - (p.rating_reset_games ?? 0) < PROVISIONAL_GAMES && capped > PROVISIONAL_MAX_GAIN) capped = PROVISIONAL_MAX_GAIN;
       return { delta: capped, rd: res.rd, volatility: res.volatility };
     };
