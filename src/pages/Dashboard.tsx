@@ -316,26 +316,38 @@ export default function Dashboard({
     // podium result for those teams.
     supabase
       .from("quarterly_cup_teams")
-      .select("id, created_at, quarterly_cups(name)")
+      .select("id, created_at, quarterly_cups(name, end_date)")
       .or(`player1_id.eq.${playerId},player2_id.eq.${playerId}`)
       .then(({ data: cupTeams, error: cupTeamsError }) => {
         if (cancelled || cupTeamsError || !cupTeams) return;
         const teamIds = cupTeams.map((t) => t.id as string);
-        const toEntries = (placementByTeam: Map<string, 1 | 2 | 3>, playedTeamIds: Set<string>) =>
+        // Badge date = when the result was recorded (podium) or the Cup's end
+        // date (took part, capped at now) so new badges sort to the top of the
+        // grid rather than being dated back to when the team was created.
+        const toEntries = (
+          placementByTeam: Map<string, { placement: 1 | 2 | 3; at: string }>,
+          playedTeamIds: Set<string>
+        ) =>
           cupTeams
             .filter((t) => t.quarterly_cups && playedTeamIds.has(t.id as string))
-            .map((t) => ({
-              cupName: (t.quarterly_cups as unknown as { name: string }).name,
-              placement: placementByTeam.get(t.id as string) ?? null,
-              achievedAt: t.created_at as string,
-            }));
+            .map((t) => {
+              const cup = t.quarterly_cups as unknown as { name: string; end_date: string | null };
+              const result = placementByTeam.get(t.id as string);
+              const endIso = cup.end_date ? new Date(cup.end_date).toISOString() : null;
+              const nowIso = new Date().toISOString();
+              return {
+                cupName: cup.name,
+                placement: result?.placement ?? null,
+                achievedAt: result?.at ?? (endIso && endIso < nowIso ? endIso : (t.created_at as string)),
+              };
+            });
         if (teamIds.length === 0) return;
         // Only Cups where this player's team actually played a game count
         // (entering without playing earns nothing).
         Promise.all([
           supabase
             .from("quarterly_cup_results")
-            .select("team_id, placement")
+            .select("team_id, placement, created_at")
             .in("team_id", teamIds)
             .in("placement", [1, 2, 3]),
           supabase
@@ -345,8 +357,9 @@ export default function Dashboard({
             .or(`team_a_id.in.(${teamIds.join(",")}),team_b_id.in.(${teamIds.join(",")})`),
         ]).then(([{ data: results }, { data: played }]) => {
           if (cancelled) return;
-          const map = new Map<string, 1 | 2 | 3>();
-          for (const r of results ?? []) map.set(r.team_id as string, r.placement as 1 | 2 | 3);
+          const map = new Map<string, { placement: 1 | 2 | 3; at: string }>();
+          for (const r of results ?? [])
+            map.set(r.team_id as string, { placement: r.placement as 1 | 2 | 3, at: r.created_at as string });
           const playedTeamIds = new Set<string>();
           for (const m of played ?? []) {
             playedTeamIds.add(m.team_a_id as string);
