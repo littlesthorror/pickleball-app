@@ -238,7 +238,8 @@ export default function ClubStats() {
     // Quarterly Cup entries + podiums, club-wide (for the Cup badges).
     supabase
       .from("quarterly_cup_teams")
-      .select("id, player1_id, player2_id, created_at, quarterly_cups(name)")
+      // FK hint avoids PostgREST's HTTP 300 "ambiguous relationship" error.
+      .select("id, player1_id, player2_id, created_at, quarterly_cups!quarterly_cup_teams_cup_id_fkey(name)")
       .then(({ data: teams, error: teamsError }) => {
         if (teamsError || !teams || teams.length === 0) return;
         supabase

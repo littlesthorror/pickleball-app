@@ -59,6 +59,7 @@ export default function QuarterlyCup({ isAdmin, currentUserId }: { isAdmin: bool
   const [newMirrorSeason, setNewMirrorSeason] = useState(true);
   const [newEndDate, setNewEndDate] = useState("");
   const [creating, setCreating] = useState(false);
+  const [showPast, setShowPast] = useState(false);
   // Collapsed by default once at least one Cup exists — same reasoning as
   // Competitions' "New competition" form.
   const [showNewForm, setShowNewForm] = useState<boolean | null>(null);
@@ -74,7 +75,8 @@ export default function QuarterlyCup({ isAdmin, currentUserId }: { isAdmin: bool
         } else {
           const rows = (data ?? []) as QuarterlyCupRow[];
           setCups(rows);
-          setSelectedId((prev) => prev ?? rows[0]?.id ?? null);
+          // Default to the newest Cup that's still live, else the newest.
+          setSelectedId((prev) => prev ?? rows.find((r) => r.status !== "completed")?.id ?? rows[0]?.id ?? null);
         }
       });
   }
@@ -150,6 +152,25 @@ export default function QuarterlyCup({ isAdmin, currentUserId }: { isAdmin: bool
 
   const selected = cups.find((c) => c.id === selectedId) ?? null;
 
+  // Archive (2026-12-01, Ben's request): once a new Cup is running (or being
+  // set up), finished Cups tuck away into a collapsed "Past Cups" list. If
+  // every Cup is finished they all stay visible as before.
+  const liveCups = cups.filter((c) => c.status !== "completed");
+  const pastCups = cups.filter((c) => c.status === "completed");
+  const hasLiveCup = liveCups.length > 0;
+
+  function renderCupRow(c: QuarterlyCupRow) {
+    return (
+      <div className="match-row" key={c.id} style={{ cursor: "pointer" }} onClick={() => setSelectedId(c.id)}>
+        <div>
+          <div className="opponent">{c.name}</div>
+          <div className="meta">{c.status}</div>
+        </div>
+        {c.id === selectedId && <div className="score">👀</div>}
+      </div>
+    );
+  }
+
   return (
     <div>
       {error && <p className="error">{error}</p>}
@@ -157,20 +178,29 @@ export default function QuarterlyCup({ isAdmin, currentUserId }: { isAdmin: bool
       {cups.length > 1 && (
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Quarterly Cups</h2>
-          {cups.map((c) => (
-            <div
-              className="match-row"
-              key={c.id}
-              style={{ cursor: "pointer" }}
-              onClick={() => setSelectedId(c.id)}
-            >
-              <div>
-                <div className="opponent">{c.name}</div>
-                <div className="meta">{c.status}</div>
+          {(hasLiveCup ? liveCups : cups).map((c) => renderCupRow(c))}
+          {hasLiveCup && pastCups.length > 0 && (
+            <>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setShowPast((v) => !v)}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  cursor: "pointer",
+                  marginTop: 12,
+                  paddingTop: 12,
+                  borderTop: "1px solid var(--border)",
+                }}
+              >
+                <span style={{ fontWeight: 700 }}>Past Cups ({pastCups.length})</span>
+                <span style={{ color: "var(--navy-500)", fontWeight: 700 }}>{showPast ? "Hide ▲" : "Show ▼"}</span>
               </div>
-              {c.id === selectedId && <div className="score">👀</div>}
-            </div>
-          ))}
+              {showPast && pastCups.map((c) => renderCupRow(c))}
+            </>
+          )}
         </div>
       )}
 

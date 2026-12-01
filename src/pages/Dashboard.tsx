@@ -316,7 +316,10 @@ export default function Dashboard({
     // podium result for those teams.
     supabase
       .from("quarterly_cup_teams")
-      .select("id, created_at, quarterly_cups(name, end_date)")
+      // "!quarterly_cup_teams_cup_id_fkey" names the exact relationship —
+      // without it PostgREST returns HTTP 300 (ambiguous: teams↔cups can also
+      // be reached through quarterly_cup_results/matches).
+      .select("id, created_at, quarterly_cups!quarterly_cup_teams_cup_id_fkey(name, end_date)")
       .or(`player1_id.eq.${playerId},player2_id.eq.${playerId}`)
       .then(({ data: cupTeams, error: cupTeamsError }) => {
         if (cancelled || cupTeamsError || !cupTeams) return;
