@@ -30,6 +30,7 @@ import type { Season } from "../lib/seasons";
 import type { EventRow, LegacyBadgeRow, PlayerMatchHistoryRow, PlayerStatus } from "../types";
 import PageLoading from "../components/PageLoading";
 import { ShowMoreLess } from "../components/ShowMoreLess";
+import { useBodyScrollLock } from "../lib/useBodyScrollLock";
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler);
 
@@ -201,6 +202,7 @@ export default function Dashboard({
   // instead, which works identically for a tap or a click. Added
   // 2026-08-11 at Ben's request.
   const [selectedBadgeId, setSelectedBadgeId] = useState<string | null>(null);
+  useBodyScrollLock(selectedBadgeId !== null);
   // Keeps the badges card from growing unbounded as someone racks up more
   // and more of them — shows the first 6 (most recently earned first) with
   // a "Show more" toggle beneath. Added 2026-08-13 at Ben's request.
@@ -1121,11 +1123,70 @@ export default function Dashboard({
               </div>
             ))}
           </div>
-          {selectedBadgeId && (
-            <p className="stat-meta badge-description" style={{ marginBottom: 0 }}>
-              {badges.find((b) => b.id === selectedBadgeId)?.description}
-            </p>
-          )}
+          {/* Tapping a badge opens a popup (2026-12-01, Ben's request) instead of
+              an easy-to-miss line under a long grid — with ‹ › to browse. */}
+          {selectedBadgeId && (() => {
+            const idx = badges.findIndex((b) => b.id === selectedBadgeId);
+            const sel = badges[idx];
+            if (!sel) return null;
+            const go = (delta: number) => {
+              const next = badges[(idx + delta + badges.length) % badges.length];
+              if (next) {
+                setSelectedBadgeId(next.id);
+                // Make sure the next badge is in the visible grid too.
+                if (badges.indexOf(next) >= BADGE_PAGE_SIZE) setShowAllBadges(true);
+              }
+            };
+            const earned = sel.achievedAt
+              ? new Date(sel.achievedAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })
+              : null;
+            const navBtn = {
+              width: 40,
+              height: 40,
+              marginTop: 0,
+              padding: 0,
+              borderRadius: "50%",
+              fontSize: "1.3rem",
+              lineHeight: 1,
+              background: "transparent",
+              color: "var(--navy-500)",
+              border: "1px solid var(--border)",
+            } as const;
+            return (
+              <div className="share-card-overlay" onClick={() => setSelectedBadgeId(null)}>
+                <div
+                  className="card"
+                  role="dialog"
+                  aria-label={sel.label}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{ width: "100%", maxWidth: 340, textAlign: "center", margin: 0 }}
+                >
+                  <div style={{ fontSize: "3.2rem", lineHeight: 1.1 }}>{sel.emoji}</div>
+                  <h2 style={{ margin: "8px 0 6px" }}>{sel.label}</h2>
+                  <p style={{ margin: 0 }}>{sel.description}</p>
+                  {earned && (
+                    <p className="stat-meta" style={{ marginTop: 8, marginBottom: 0 }}>
+                      Earned {earned}
+                    </p>
+                  )}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 16 }}>
+                    <button type="button" aria-label="Previous badge" onClick={() => go(-1)} style={navBtn}>
+                      ‹
+                    </button>
+                    <span className="stat-meta">
+                      {idx + 1} of {badges.length}
+                    </span>
+                    <button type="button" aria-label="Next badge" onClick={() => go(1)} style={navBtn}>
+                      ›
+                    </button>
+                  </div>
+                  <button type="button" onClick={() => setSelectedBadgeId(null)} style={{ marginTop: 14, width: "100%" }}>
+                    Close
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
           <ShowMoreLess
             hasMore={!showAllBadges && badges.length > BADGE_PAGE_SIZE}
             expanded={showAllBadges}

@@ -557,9 +557,9 @@ export function computeBadges(
       achievedAt: latestEntry.achievedAt,
     });
     const podium: { place: 1 | 2 | 3; id: string; emoji: string; label: string; verb: string }[] = [
-      { place: 1, id: "quarterly-cup-champion", emoji: "🏆", label: "Quarterly Cup champion", verb: "Won" },
-      { place: 2, id: "quarterly-cup-runner-up", emoji: "🥈", label: "Quarterly Cup runner-up", verb: "Runner-up in" },
-      { place: 3, id: "quarterly-cup-third", emoji: "🥉", label: "Quarterly Cup third place", verb: "Finished third in" },
+      { place: 1, id: "quarterly-cup-champion", emoji: "🏆", label: "Quarterly Cup 1st place", verb: "Won (1st place in)" },
+      { place: 2, id: "quarterly-cup-runner-up", emoji: "🥈", label: "Quarterly Cup 2nd place", verb: "Finished 2nd in" },
+      { place: 3, id: "quarterly-cup-third", emoji: "🥉", label: "Quarterly Cup 3rd place", verb: "Finished 3rd in" },
     ];
     for (const p of podium) {
       const finishes = byRecent.filter((e) => e.placement === p.place);
