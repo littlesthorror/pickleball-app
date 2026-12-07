@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabaseClient";
 import { PlayerSelect, submitOneMatch } from "./MatchEntry";
 import { computeGroupStandings, generateGroupFixtures } from "../lib/competitionStandings";
-import { getCurrentSeason, getSeasonEndInfo } from "../lib/seasons";
+import { getSeasonEndInfo, getSeasonForDate } from "../lib/seasons";
 import { useConfirm } from "../components/ConfirmDialog";
 import { useToast } from "../components/Toast";
 import PageLoading from "../components/PageLoading";
@@ -347,7 +347,10 @@ function CupArchiveRow({
         <div style={{ minWidth: 0 }}>
           <div style={{ fontWeight: 700 }}>🏅 {cup.name}</div>
           <div className="stat-meta" style={{ marginTop: 2 }}>
-            {new Date(cup.end_date ?? cup.created_at).toLocaleDateString(undefined, {
+            {(cup.mirror_season_end
+              ? getSeasonEndInfo(getSeasonForDate(new Date(cup.created_at))).lastDay
+              : new Date(cup.end_date ?? cup.created_at)
+            ).toLocaleDateString(undefined, {
               day: "numeric",
               month: "long",
               year: "numeric",
@@ -436,7 +439,13 @@ function CupDetail({
     return `${nameById.get(t.player1_id) ?? "?"} & ${nameById.get(t.player2_id) ?? "?"}`;
   }
 
-  const seasonEndInfo = useMemo(() => getSeasonEndInfo(getCurrentSeason()), []);
+  // A "mirror the Season" league ends with the season it was CREATED in
+  // (fixed 2026-12-07: it used the current season, so a finished Autumn league
+  // showed Winter's end date and a days-left countdown).
+  const seasonEndInfo = useMemo(
+    () => getSeasonEndInfo(getSeasonForDate(new Date(cup.created_at))),
+    [cup.created_at]
+  );
   const finishInfo = cup.mirror_season_end
     ? seasonEndInfo
     : cup.end_date
@@ -614,10 +623,17 @@ function CupDetail({
             )}
             {finishInfo && (
               <p style={{ margin: "8px 0 0", color: "rgba(255,255,255,0.75)", fontSize: "0.85rem" }}>
-                Completes{" "}
-                {finishInfo.lastDay.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
-                {finishInfo.daysLeft > 0 ? ` · ${finishInfo.daysLeft} day${finishInfo.daysLeft === 1 ? "" : "s"} left` : ""}
-                {cup.mirror_season_end ? " (mirrors the Season)" : ""}
+                {cup.status === "completed" ? "Completed " : "Completes "}
+                {finishInfo.lastDay.toLocaleDateString(undefined, {
+                  weekday: "short",
+                  month: "short",
+                  day: "numeric",
+                  ...(cup.status === "completed" ? { year: "numeric" } : {}),
+                })}
+                {cup.status !== "completed" && finishInfo.daysLeft > 0
+                  ? ` · ${finishInfo.daysLeft} day${finishInfo.daysLeft === 1 ? "" : "s"} left`
+                  : ""}
+                {cup.mirror_season_end && cup.status !== "completed" ? " (mirrors the Season)" : ""}
               </p>
             )}
             {isAdmin && (
