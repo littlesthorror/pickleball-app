@@ -441,11 +441,11 @@ export default function AdminManagement({
       </CollapsibleCard>
 
       <CollapsibleCard
-        title="Quarterly Cup tab"
+        title="Quarterly League tab"
         subtitle={showQuarterlyCupTab ? "Visible to everyone" : "Only entered players"}
       >
         <p className="stat-meta" style={{ marginTop: 0 }}>
-          Players entered into a Quarterly Cup team can always see the tab, even with this off (2026-09-02) — this
+          Players entered into a Quarterly League team can always see the tab, even with this off (2026-09-02) — this
           only controls whether everyone else sees it too. Off by default so it doesn't clutter navigation for
           members not taking part; admins can always see and set one up either way.
         </p>

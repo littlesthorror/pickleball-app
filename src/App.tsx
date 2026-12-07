@@ -478,7 +478,7 @@ export default function App() {
                       disabled={tab === "quarterly-cup"}
                       onClick={() => changeTab("quarterly-cup")}
                     >
-                      🏅 Cup
+                      🏅 QL
                     </button>
                   )}
                   <button disabled={tab === "faq"} onClick={() => changeTab("faq")}>

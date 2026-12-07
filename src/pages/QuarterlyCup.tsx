@@ -47,7 +47,7 @@ export default function QuarterlyCup({ isAdmin, currentUserId }: { isAdmin: bool
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [newName, setNewName] = useState("The Quarterly Cup");
+  const [newName, setNewName] = useState("The Quarterly League");
   const [newScoring, setNewScoring] = useState<ScoringSystem>("social");
   const [newDoubleRoundRobin, setNewDoubleRoundRobin] = useState(true);
   // Allow draws (2026-09-09, Ben's request) — defaults off, same as
@@ -59,7 +59,6 @@ export default function QuarterlyCup({ isAdmin, currentUserId }: { isAdmin: bool
   const [newMirrorSeason, setNewMirrorSeason] = useState(true);
   const [newEndDate, setNewEndDate] = useState("");
   const [creating, setCreating] = useState(false);
-  const [showPast, setShowPast] = useState(false);
   // Collapsed by default once at least one Cup exists — same reasoning as
   // Competitions' "New competition" form.
   const [showNewForm, setShowNewForm] = useState<boolean | null>(null);
@@ -119,7 +118,7 @@ export default function QuarterlyCup({ isAdmin, currentUserId }: { isAdmin: bool
       setError(error.message);
       return;
     }
-    setNewName("The Quarterly Cup");
+    setNewName("The Quarterly League");
     setNewScoring("standard");
     setNewDoubleRoundRobin(true);
     setNewAllowDraws(false);
@@ -148,59 +147,59 @@ export default function QuarterlyCup({ isAdmin, currentUserId }: { isAdmin: bool
     await loadCups();
   }
 
-  if (loading) return <PageLoading label="Loading The Quarterly Cup…" />;
+  // Winner label per archived league, for the collapsed rows' subtitle.
+  const [archiveWinners, setArchiveWinners] = useState<Map<string, string>>(new Map());
+  useEffect(() => {
+    const ids = cups.filter((c) => c.status === "completed").map((c) => c.id);
+    if (ids.length === 0) {
+      setArchiveWinners(new Map());
+      return;
+    }
+    Promise.all([
+      supabase.from("quarterly_cup_results").select("cup_id, team_id").in("cup_id", ids).eq("placement", 1),
+      supabase.from("quarterly_cup_teams").select("id, team_name, player1_id, player2_id").in("cup_id", ids),
+    ]).then(([resultsRes, teamsRes]) => {
+      const teamById = new Map((teamsRes.data ?? []).map((t) => [t.id as string, t]));
+      const nameById = new Map(players.map((p) => [p.id, p.display_name]));
+      const map = new Map<string, string>();
+      for (const r of resultsRes.data ?? []) {
+        const t = teamById.get(r.team_id as string);
+        if (!t) continue;
+        map.set(
+          r.cup_id as string,
+          (t.team_name as string | null) ||
+            `${nameById.get(t.player1_id as string) ?? "?"} & ${nameById.get(t.player2_id as string) ?? "?"}`
+        );
+      }
+      setArchiveWinners(map);
+    });
+  }, [cups, players]);
 
-  const selected = cups.find((c) => c.id === selectedId) ?? null;
+  if (loading) return <PageLoading label="Loading The Quarterly League…" />;
 
-  // Archive (2026-12-01, Ben's request): once a new Cup is running (or being
-  // set up), finished Cups tuck away into a collapsed "Past Cups" list. If
-  // every Cup is finished they all stay visible as before.
+  // Leagues that are still running / being set up. Finished leagues move into
+  // a collapsed archive further down, the same way completed Competitions do
+  // (2026-12-07, Ben's request).
   const liveCups = cups.filter((c) => c.status !== "completed");
-  const pastCups = cups.filter((c) => c.status === "completed");
-  const hasLiveCup = liveCups.length > 0;
-
-  function renderCupRow(c: QuarterlyCupRow) {
-    return (
-      <div className="match-row" key={c.id} style={{ cursor: "pointer" }} onClick={() => setSelectedId(c.id)}>
-        <div>
-          <div className="opponent">{c.name}</div>
-          <div className="meta">{c.status}</div>
-        </div>
-        {c.id === selectedId && <div className="score">👀</div>}
-      </div>
-    );
-  }
+  const archivedCups = cups.filter((c) => c.status === "completed");
+  const selected = liveCups.find((c) => c.id === selectedId) ?? liveCups[0] ?? null;
 
   return (
     <div>
       {error && <p className="error">{error}</p>}
 
-      {cups.length > 1 && (
+      {liveCups.length > 1 && (
         <div className="card">
-          <h2 style={{ marginTop: 0 }}>Quarterly Cups</h2>
-          {(hasLiveCup ? liveCups : cups).map((c) => renderCupRow(c))}
-          {hasLiveCup && pastCups.length > 0 && (
-            <>
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={() => setShowPast((v) => !v)}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  cursor: "pointer",
-                  marginTop: 12,
-                  paddingTop: 12,
-                  borderTop: "1px solid var(--border)",
-                }}
-              >
-                <span style={{ fontWeight: 700 }}>Past Cups ({pastCups.length})</span>
-                <span style={{ color: "var(--navy-500)", fontWeight: 700 }}>{showPast ? "Hide ▲" : "Show ▼"}</span>
+          <h2 style={{ marginTop: 0 }}>Quarterly Leagues</h2>
+          {liveCups.map((c) => (
+            <div className="match-row" key={c.id} style={{ cursor: "pointer" }} onClick={() => setSelectedId(c.id)}>
+              <div>
+                <div className="opponent">{c.name}</div>
+                <div className="meta">{c.status}</div>
               </div>
-              {showPast && pastCups.map((c) => renderCupRow(c))}
-            </>
-          )}
+              {c.id === selected?.id && <div className="score">👀</div>}
+            </div>
+          ))}
         </div>
       )}
 
@@ -212,7 +211,7 @@ export default function QuarterlyCup({ isAdmin, currentUserId }: { isAdmin: bool
             style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }}
             onClick={() => setShowNewForm((v) => !v)}
           >
-            <h2 style={{ margin: 0 }}>New Quarterly Cup</h2>
+            <h2 style={{ margin: 0 }}>New Quarterly League</h2>
             <span style={{ color: "var(--navy-500)", fontWeight: 700 }}>{showNewForm ? "Hide ▲" : "Show ▼"}</span>
           </div>
           {showNewForm && (
@@ -276,7 +275,7 @@ export default function QuarterlyCup({ isAdmin, currentUserId }: { isAdmin: bool
         </div>
       )}
 
-      {selected ? (
+      {selected && (
         <CupDetail
           key={selected.id}
           cup={selected}
@@ -286,8 +285,89 @@ export default function QuarterlyCup({ isAdmin, currentUserId }: { isAdmin: bool
           onDelete={handleDelete}
           onCupChanged={loadCups}
         />
-      ) : (
-        <p className="stat-meta">No Quarterly Cup set up yet.</p>
+      )}
+
+      {!selected && archivedCups.length === 0 && (
+        <p className="stat-meta">No Quarterly League set up yet.</p>
+      )}
+
+      {archivedCups.length > 0 && (
+        <div style={{ marginTop: selected ? 24 : 0 }}>
+          <h2 style={{ marginBottom: 4 }}>League archive</h2>
+          <p className="stat-meta" style={{ marginBottom: 12 }}>
+            Completed leagues, tap one to see past results.
+          </p>
+          {archivedCups.map((c) => (
+            <CupArchiveRow
+              key={c.id}
+              cup={c}
+              winnerLabel={archiveWinners.get(c.id) ?? null}
+              players={players}
+              isAdmin={isAdmin}
+              currentUserId={currentUserId}
+              onDelete={handleDelete}
+              onCupChanged={loadCups}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// A completed league, collapsed to its name/date/winner with tap-to-expand —
+// the same archive pattern as Competitions' CompetitionArchiveRow. Expanding
+// mounts the normal CupDetail, so reopening/editing still works.
+function CupArchiveRow({
+  cup,
+  winnerLabel,
+  players,
+  isAdmin,
+  currentUserId,
+  onDelete,
+  onCupChanged,
+}: {
+  cup: QuarterlyCupRow;
+  winnerLabel: string | null;
+  players: PlayerStatus[];
+  isAdmin: boolean;
+  currentUserId: string;
+  onDelete: (id: string) => void;
+  onCupChanged: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="card" style={{ marginTop: 10, border: "1px solid var(--gold-600)" }}>
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => setExpanded((v) => !v)}
+        style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, cursor: "pointer" }}
+      >
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontWeight: 700 }}>🏅 {cup.name}</div>
+          <div className="stat-meta" style={{ marginTop: 2 }}>
+            {new Date(cup.end_date ?? cup.created_at).toLocaleDateString(undefined, {
+              day: "numeric",
+              month: "long",
+              year: "numeric",
+            })}
+            {winnerLabel && <> · Winner: {winnerLabel}</>}
+          </div>
+        </div>
+        <span style={{ color: "var(--navy-500)", fontWeight: 700, flexShrink: 0 }}>{expanded ? "Hide ▲" : "Show ▼"}</span>
+      </div>
+      {expanded && (
+        <div style={{ marginTop: 16 }}>
+          <CupDetail
+            cup={cup}
+            players={players}
+            isAdmin={isAdmin}
+            currentUserId={currentUserId}
+            onDelete={onDelete}
+            onCupChanged={onCupChanged}
+          />
+        </div>
       )}
     </div>
   );
@@ -442,13 +522,13 @@ function CupDetail({
       .slice(0, 3)
       .map((s, i) => ({ cup_id: cup.id, team_id: s.teamId, placement: i + 1, bonus_at: bonusAt }));
     const { error: podiumError } = await supabase.from("quarterly_cup_results").insert(podium);
-    if (podiumError) toast.error(`Cup completed, but placings couldn't be saved: ${podiumError.message}`);
+    if (podiumError) toast.error(`League completed, but placings couldn't be saved: ${podiumError.message}`);
     await refreshRatingsForCup();
     onCupChanged();
   }
 
   async function reopen() {
-    if (!(await confirm("Reopen this Cup? It'll move back to active so results can be corrected."))) return;
+    if (!(await confirm("Reopen this League? It'll move back to active so results can be corrected."))) return;
     const { error } = await supabase
       .from("quarterly_cups")
       .update({ status: "active", winner_team_id: null })
@@ -463,7 +543,7 @@ function CupDetail({
     onCupChanged();
   }
 
-  if (loading) return <PageLoading label="Loading Cup…" />;
+  if (loading) return <PageLoading label="Loading League…" />;
 
   return (
     <div>
@@ -524,7 +604,7 @@ function CupDetail({
                       setNameDraft(cup.name);
                       setEditingName(true);
                     }}
-                    aria-label="Edit Cup name"
+                    aria-label="Edit League name"
                     style={{ width: "auto", marginTop: 0, padding: "2px 6px", fontSize: "0.85rem", background: "transparent", color: "rgba(255,255,255,0.75)", border: "none" }}
                   >
                     ✏️
@@ -607,7 +687,7 @@ function CupDetail({
               style={{ width: "auto", marginLeft: "auto", marginTop: 0, padding: "8px 14px", fontSize: "0.85rem", background: "rgba(255,255,255,0.1)", color: "#fff", border: "1px solid var(--danger)" }}
               onClick={() => onDelete(cup.id)}
             >
-              Delete Cup
+              Delete League
             </button>
           )}
         </div>
@@ -649,7 +729,7 @@ function CupDetail({
                   onClick={reopen}
                   style={{ background: "transparent", color: "var(--navy-500)", border: "1px solid var(--border)" }}
                 >
-                  Reopen Cup
+                  Reopen League
                 </button>
               )}
             </div>
@@ -780,7 +860,7 @@ function TeamsSection({
   }
 
   if (!isAdmin) {
-    return <p className="stat-meta">This Quarterly Cup is still being set up by an admin.</p>;
+    return <p className="stat-meta">This Quarterly League is still being set up by an admin.</p>;
   }
 
   return (
@@ -851,7 +931,7 @@ function TeamsSection({
       <div className="card">
         {startError && <p className="error">{startError}</p>}
         <button disabled={starting || teams.length < 2} onClick={startCup}>
-          {starting ? "Starting…" : "Start Cup — generate fixtures"}
+          {starting ? "Starting…" : "Start League — generate fixtures"}
         </button>
       </div>
     </div>
