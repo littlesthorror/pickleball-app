@@ -1,0 +1,7 @@
+-- Season leaderboard fix (2026-12-20): player_rating_as_of() used only the rating
+-- after the player's last game, so it ignored rating-only resets and
+-- League/competition podium bonuses (Dan Smith showed 10 too low, Kate Lumley 91
+-- too low). It now starts from the last game's rating (or 1500 after a
+-- rating-only reset) and adds any podium bonuses dated after that point.
+-- See the applied migration "player_rating_as_of_include_resets_and_bonuses"
+-- for the full function body.
