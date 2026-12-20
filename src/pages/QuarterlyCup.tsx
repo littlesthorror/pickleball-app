@@ -28,7 +28,7 @@ import type { PodiumStats } from "../lib/podiumImage";
 // after their rating is calculated, and placings only exist once the Cup is
 // completed, so an admin action asks the server to replay the ratings. Skipped
 // before the rules start (the replay would give the same result).
-const NEW_RATING_RULES_START = Date.parse("2027-01-01T00:00:00Z");
+const NEW_RATING_RULES_START = Date.parse("2026-12-19T00:00:00Z");
 async function refreshRatingsForCup() {
   if (Date.now() < NEW_RATING_RULES_START) return;
   try {

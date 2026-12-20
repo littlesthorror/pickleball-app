@@ -27,7 +27,7 @@ import type {
 // calculated, and the bonus is only known once the competition is completed,
 // so an admin action here asks the server to replay the ratings. Skipped
 // before the rules start (the replay would give the same result).
-const NEW_RATING_RULES_START = Date.parse("2027-01-01T00:00:00Z");
+const NEW_RATING_RULES_START = Date.parse("2026-12-19T00:00:00Z");
 async function refreshRatingsForCompetition() {
   if (Date.now() < NEW_RATING_RULES_START) return;
   try {
